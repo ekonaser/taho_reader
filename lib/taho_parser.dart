@@ -253,7 +253,7 @@ class TahoParserG2 extends TahoParser {
       int sTimeRaw = _u32(section, i + 6);
       int eTimeRaw = _u32(section, i + 10);
       int regNation = _u8(section, i + 14);
-      String regNum = _str(section, i + 16, 14);
+      String regNum = _str(section, i + 16, 13);
       int blockCounter = _u16(section, i + 29);
       String vin = _str(section, i + 31, 17);
 

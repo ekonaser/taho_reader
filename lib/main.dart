@@ -1766,7 +1766,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           SwitchListTile(
-            title: const Text("Under 50 km"),
+            title: const Text("Local driving (50 km radius)"),
             value: _under50km,
             onChanged: _setUnder50km,
             activeColor: const Color(0xFF28B52F),
@@ -1841,7 +1841,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               );
             },
           ),
-          const ListTile(title: Text("Version"), trailing: Text("1.3.1")),
+          const ListTile(title: Text("Version"), trailing: Text("1.3.2")),
         ],
       ),
     );
