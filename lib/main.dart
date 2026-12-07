@@ -14,6 +14,9 @@ import 'faults_view.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'event_model.dart';
 import 'archive_model.dart';
+import 'analog_g1_model.dart';
+import 'analog_g1_editor.dart';
+import 'analog_g1_codec.dart';
 import 'logs_view.dart';
 import 'taho_models.dart';
 import 'taho_parser.dart';
@@ -30,8 +33,12 @@ void main() async {
   if (!Hive.isAdapterRegistered(1)) {
     Hive.registerAdapter(ArchiveRecordAdapter());
   }
+  if (!Hive.isAdapterRegistered(2)) {
+    Hive.registerAdapter(AnalogG1DatabaseAdapter());
+  }
   await Hive.openBox<DriverEvent>('driver_events');
   await Hive.openBox<ArchiveRecord>('archive_records');
+  await Hive.openBox<AnalogG1Database>('analog_g1_databases');
   runApp(const TahoApp());
 }
 
@@ -114,6 +121,7 @@ class _TahoDashboardState extends State<TahoDashboard> {
   TahoGen2Card? gen2Card;
   TahoGen1Card? gen1Card;
   bool _isGen2View = false;
+  bool _loadedFromAnalog = false;
   bool _under50km = false;
   bool _includeManualInSummary = false;
   DateTime? _selectedActivityDate;
@@ -141,7 +149,9 @@ class _TahoDashboardState extends State<TahoDashboard> {
   Future<void> _loadSettings() async {
     final prefs = await SharedPreferences.getInstance();
     setState(() {
-      _isGen2View = prefs.getBool('isGen2View') ?? false;
+      _isGen2View = _loadedFromAnalog
+          ? false
+          : prefs.getBool('isGen2View') ?? false;
       _under50km = prefs.getBool('under50km') ?? false;
       _includeManualInSummary =
           prefs.getBool('includeManualInSummary') ?? false;
@@ -153,6 +163,14 @@ class _TahoDashboardState extends State<TahoDashboard> {
   }
 
   Future<void> _toggleGen2View(bool value) async {
+    if (_loadedFromAnalog && value) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Analog data is stored in the Gen 1 format.'),
+        ),
+      );
+      return;
+    }
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('isGen2View', value);
     setState(() {
@@ -374,6 +392,7 @@ class _TahoDashboardState extends State<TahoDashboard> {
       );
 
       setState(() {
+        _loadedFromAnalog = false;
         gen1Card = g1.idData.isNotEmpty ? g1 : null;
         gen2Card = g2.idData.isNotEmpty ? g2 : null;
         _updateParsedData();
@@ -417,6 +436,7 @@ class _TahoDashboardState extends State<TahoDashboard> {
       if (!await _tahoReader.isCardPresent()) throw 'Card not detected';
 
       setState(() {
+        _loadedFromAnalog = false;
         _loadingStatus = "Initializing data...";
         cardId = null;
         driverLicense = null;
@@ -868,6 +888,14 @@ class _TahoDashboardState extends State<TahoDashboard> {
   }
 
   void _saveToDdd() {
+    if (_loadedFromAnalog) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Analog data cannot be saved as a digital .DDD file.'),
+        ),
+      );
+      return;
+    }
     if (cardId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -884,6 +912,14 @@ class _TahoDashboardState extends State<TahoDashboard> {
   }
 
   void _shareDdd() {
+    if (_loadedFromAnalog) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Analog data cannot be shared as a digital .DDD file.'),
+        ),
+      );
+      return;
+    }
     if (cardId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -957,16 +993,18 @@ class _TahoDashboardState extends State<TahoDashboard> {
                   label: 'Open .ddd',
                   onPressed: _pickAndParseFile,
                 ),
-                SpeedDialAction(
-                  icon: Icons.share,
-                  label: 'Share .ddd',
-                  onPressed: _shareDdd,
-                ),
-                SpeedDialAction(
-                  icon: Icons.save,
-                  label: 'Save .ddd',
-                  onPressed: _saveToDdd,
-                ),
+                if (!_loadedFromAnalog)
+                  SpeedDialAction(
+                    icon: Icons.share,
+                    label: 'Share .ddd',
+                    onPressed: _shareDdd,
+                  ),
+                if (!_loadedFromAnalog)
+                  SpeedDialAction(
+                    icon: Icons.save,
+                    label: 'Save .ddd',
+                    onPressed: _saveToDdd,
+                  ),
               ],
             ),
           ],
@@ -1037,23 +1075,31 @@ class _TahoDashboardState extends State<TahoDashboard> {
   }
 
   String _getTabTitle() {
+    String title;
     switch (_selectedTabIndex) {
       case 0:
-        return _homeSubTabIndex == 0 ? 'Card ID' : 'Archive';
+        title = _homeSubTabIndex == 0 ? 'Card ID' : 'Archive';
+        break;
       case 1:
         final labels = ['Vehicles', 'Places', 'Events'];
-        return labels[_logsSubTabIndex];
+        title = labels[_logsSubTabIndex];
+        break;
       case 2:
         final labels = ['Daily', 'Period', 'Monthly'];
-        return labels[_activitiesSubTabIndex];
+        title = labels[_activitiesSubTabIndex];
+        break;
       case 3:
         final labels = ['Vehicle', 'Driver', 'Overdrive'];
-        return labels[_faultsSubTabIndex];
+        title = labels[_faultsSubTabIndex];
+        break;
       case 4:
-        return 'GNSS';
+        title = 'GNSS';
+        break;
       default:
-        return 'Tacho Reader';
+        title = 'Tacho Reader';
+        break;
     }
+    return _loadedFromAnalog ? '$title · ANALOG DATA' : title;
   }
 
   Widget _buildTabContent() {
@@ -1249,7 +1295,7 @@ class _TahoDashboardState extends State<TahoDashboard> {
   }
 
   void _saveToArchive() async {
-    if (cardId == null) return;
+    if (_loadedFromAnalog || cardId == null) return;
 
     final bytes = TahoExporter().buildBytes(
       gen1Card: gen1Card,
@@ -1276,89 +1322,316 @@ class _TahoDashboardState extends State<TahoDashboard> {
   }
 
   Widget _buildArchiveView() {
-    return ValueListenableBuilder(
-      valueListenable: Hive.box<ArchiveRecord>('archive_records').listenable(),
-      builder: (context, Box<ArchiveRecord> box, _) {
-        final records = box.values.toList().reversed.toList();
-
-        if (records.isEmpty) {
-          return const Center(child: Text("No archived files found."));
-        }
-
-        return ListView.builder(
-          itemCount: records.length,
-          itemBuilder: (context, index) {
-            final record = records[index];
-            return Card(
-              margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              child: ListTile(
-                leading: CircleAvatar(
-                  backgroundColor: primaryGreen.withOpacity(0.1),
-                  child: const Icon(Icons.sim_card, color: primaryGreen),
-                ),
-                title: Text(record.driverName),
-                subtitle: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text("Card: ${record.cardNumber}"),
-                    Text(
-                      record.downloadDate.toLocal().toString().split('.')[0],
-                      style: const TextStyle(fontSize: 11),
-                    ),
-                  ],
-                ),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.open_in_new),
-                      onPressed: () => _loadFromArchive(record),
-                    ),
-                    IconButton(
-                      icon: const Icon(
-                        Icons.delete_outline,
-                        color: Colors.redAccent,
-                      ),
-                      onPressed: () async {
-                        final bool confirm =
-                            await showDialog(
-                              context: context,
-                              builder: (context) => AlertDialog(
-                                title: const Text('Delete Record'),
-                                content: Text(
-                                  'Are you sure you want to delete the record for ${record.driverName}?',
+    final digitalBox = Hive.box<ArchiveRecord>('archive_records');
+    final analogBox = Hive.box<AnalogG1Database>('analog_g1_databases');
+    return ValueListenableBuilder<Box<ArchiveRecord>>(
+      valueListenable: digitalBox.listenable(),
+      builder: (context, digitalArchives, _) {
+        return ValueListenableBuilder<Box<AnalogG1Database>>(
+          valueListenable: analogBox.listenable(),
+          builder: (context, analogArchives, _) {
+            final digitalRecords =
+                digitalArchives.values.toList().reversed.toList();
+            final analogRecords =
+                analogArchives.values.toList().reversed.toList();
+            final hasRecords =
+                digitalRecords.isNotEmpty || analogRecords.isNotEmpty;
+            final showAnalogHeading =
+                digitalRecords.isNotEmpty && analogRecords.isNotEmpty;
+            return Column(
+              children: [
+                Expanded(
+                  child: hasRecords
+                      ? ListView.builder(
+                          padding: const EdgeInsets.only(top: 6),
+                          itemCount: digitalRecords.length +
+                              analogRecords.length +
+                              (showAnalogHeading ? 1 : 0),
+                          itemBuilder: (context, index) {
+                            if (index < digitalRecords.length) {
+                              return _buildDigitalArchiveRecord(
+                                digitalRecords[index],
+                              );
+                            }
+                            final analogIndex = index -
+                                digitalRecords.length -
+                                (showAnalogHeading ? 1 : 0);
+                            if (showAnalogHeading &&
+                                index == digitalRecords.length) {
+                              return const Padding(
+                                padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+                                child: Text(
+                                  'ANALOG DATABASES',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    color: primaryGreen,
+                                  ),
                                 ),
-                                actions: [
-                                  TextButton(
-                                    onPressed: () =>
-                                        Navigator.pop(context, false),
-                                    child: const Text('CANCEL'),
-                                  ),
-                                  TextButton(
-                                    onPressed: () =>
-                                        Navigator.pop(context, true),
-                                    child: const Text(
-                                      'DELETE',
-                                      style: TextStyle(color: Colors.redAccent),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ) ??
-                            false;
-                        if (confirm) {
-                          record.delete();
-                        }
-                      },
-                    ),
-                  ],
+                              );
+                            }
+                            return _buildAnalogArchiveRecord(
+                              analogRecords[analogIndex],
+                            );
+                          },
+                        )
+                      : const Center(child: Text('No archived files found.')),
                 ),
-                onTap: () => _loadFromArchive(record),
-              ),
+                SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: _createAnalogDatabase,
+                        icon: const Icon(Icons.add),
+                        label: const Text('Create Analog Database'),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             );
           },
         );
       },
+    );
+  }
+
+  Widget _buildDigitalArchiveRecord(ArchiveRecord record) {
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: primaryGreen.withValues(alpha: 0.1),
+          child: const Icon(Icons.sim_card, color: primaryGreen),
+        ),
+        title: Text(record.driverName),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Card: ${record.cardNumber}'),
+            Text(
+              record.downloadDate.toLocal().toString().split('.')[0],
+              style: const TextStyle(fontSize: 11),
+            ),
+          ],
+        ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              icon: const Icon(Icons.open_in_new),
+              onPressed: () => _loadFromArchive(record),
+            ),
+            IconButton(
+              icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+              onPressed: () => _confirmDeleteDigitalRecord(record),
+            ),
+          ],
+        ),
+        onTap: () => _loadFromArchive(record),
+      ),
+    );
+  }
+
+  Widget _buildAnalogArchiveRecord(AnalogG1Database record) {
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: Colors.deepOrange.withValues(alpha: 0.12),
+          child: const Icon(Icons.edit_note, color: Colors.deepOrange),
+        ),
+        title: Text(record.name),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'ANALOG DATA · Manually entered',
+              style: TextStyle(
+                color: Colors.deepOrange,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            Text(
+              'Created ${record.createdAt.toLocal().toString().split('.')[0]}',
+              style: const TextStyle(fontSize: 11),
+            ),
+          ],
+        ),
+        trailing: PopupMenuButton<String>(
+          tooltip: 'Analog database options',
+          onSelected: (choice) {
+            if (choice == 'edit') {
+              _editAnalogDatabase(record);
+            } else if (choice == 'delete') {
+              _confirmDeleteAnalogDatabase(record);
+            }
+          },
+          itemBuilder: (context) => const [
+            PopupMenuItem(value: 'edit', child: Text('Edit')),
+            PopupMenuItem(value: 'delete', child: Text('Delete')),
+          ],
+        ),
+        onTap: () => _loadAnalogDatabase(record),
+      ),
+    );
+  }
+
+  Future<void> _createAnalogDatabase() async {
+    final database = await Navigator.of(context).push<AnalogG1Database>(
+      MaterialPageRoute(
+        builder: (_) => const AnalogG1EditorScreen(),
+      ),
+    );
+    if (database == null || !mounted) return;
+    await _storeAnalogDatabase(database, created: true);
+  }
+
+  Future<void> _editAnalogDatabase(AnalogG1Database database) async {
+    try {
+      AnalogG1Codec.validateSections(database);
+    } on FormatException catch (error) {
+      _showAnalogDatabaseError(error);
+      return;
+    }
+
+    final updated = await Navigator.of(context).push<AnalogG1Database>(
+      MaterialPageRoute(
+        builder: (_) => AnalogG1EditorScreen(database: database),
+      ),
+    );
+    if (updated == null || !mounted) return;
+    await _storeAnalogDatabase(updated);
+  }
+
+  Future<void> _storeAnalogDatabase(
+    AnalogG1Database database, {
+    bool created = false,
+  }) async {
+    try {
+      AnalogG1Codec.validateSections(database);
+      await Hive.box<AnalogG1Database>('analog_g1_databases')
+          .put(database.id, database);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              created ? 'Analog database created.' : 'Analog database updated.',
+            ),
+          ),
+        );
+      }
+    } on FormatException catch (error) {
+      _showAnalogDatabaseError(error);
+    } catch (error) {
+      if (mounted) _showAnalogDatabaseError(error);
+    }
+  }
+
+  Future<void> _confirmDeleteDigitalRecord(ArchiveRecord record) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete Record'),
+        content: Text(
+          'Are you sure you want to delete the record for ${record.driverName}?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('CANCEL'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text(
+              'DELETE',
+              style: TextStyle(color: Colors.redAccent),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirm == true) await record.delete();
+  }
+
+  Future<void> _confirmDeleteAnalogDatabase(
+    AnalogG1Database database,
+  ) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete Analog Database'),
+        content: Text('Delete "${database.name}"?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('CANCEL'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text(
+              'DELETE',
+              style: TextStyle(color: Colors.redAccent),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirm == true) {
+      await Hive.box<AnalogG1Database>('analog_g1_databases')
+          .delete(database.id);
+    }
+  }
+
+  void _showAnalogDatabaseError(Object error) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Analog database error: $error')),
+    );
+  }
+
+  void _loadAnalogDatabase(AnalogG1Database database) {
+    try {
+      AnalogG1Codec.validateSections(database);
+    } on FormatException catch (error) {
+      _showAnalogDatabaseError(error);
+      return;
+    }
+
+    setState(() {
+      isLoading = true;
+      _loadedFromAnalog = true;
+      _isGen2View = false;
+      gen1Card = TahoGen1Card(
+        iccData: Uint8List(0),
+        icData: Uint8List(0),
+        cardCertDATAptr: Uint8List(0),
+        CACertDATAptr: Uint8List(0),
+        idData: database.identification,
+        driverLicenseDATAptr: database.drivingLicenseInfo,
+        activitiesDATAptr: database.driverActivityData,
+        vehiclesDATAptr: database.vehiclesUsed,
+        appIdentification: Uint8List(0),
+        cardDownload: Uint8List(0),
+        eventsData: Uint8List(0),
+        faultsData: Uint8List(0),
+        places: database.places,
+        currentUsage: Uint8List(0),
+        controlActivityData: Uint8List(0),
+        specificConditions: Uint8List(0),
+      );
+      gen2Card = null;
+      _homeSubTabIndex = 0;
+      _selectedTabIndex = 0;
+      _selectedActivityDate = null;
+    });
+    _updateParsedData();
+    if (!mounted) return;
+    setState(() => isLoading = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Loaded "${database.name}" · ANALOG DATA')),
     );
   }
 
@@ -1410,6 +1683,7 @@ class _TahoDashboardState extends State<TahoDashboard> {
     );
 
     setState(() {
+      _loadedFromAnalog = false;
       gen1Card = g1.idData.isNotEmpty ? g1 : null;
       gen2Card = g2.idData.isNotEmpty ? g2 : null;
       _updateParsedData();
@@ -1453,6 +1727,28 @@ class _TahoDashboardState extends State<TahoDashboard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (_loadedFromAnalog)
+            Center(
+              child: Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.deepOrange.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: Colors.deepOrange),
+                ),
+                child: const Text(
+                  'ANALOG DATA · MANUALLY ENTERED',
+                  style: TextStyle(
+                    color: Colors.deepOrange,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ),
           Center(
             child: Text(
               '${id.name} ${id.surname}',

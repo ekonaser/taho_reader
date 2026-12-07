@@ -24,6 +24,11 @@ Its purpose is to give drivers and companies a simple, accessible way to view:
 - .ddd file contents
 - direct card reading via USB ISO‑7816 reader
 
+The Archive tab also supports manually entered analog databases using the five
+G1 sections for identification, driving licence, activity, vehicles, and places.
+They are stored separately from digital card archives, visibly marked as analog
+data, and are not exported as digital .ddd files.
+
 Since there are very few free or open‑source tools for tachograph data on mobile devices,
 I decided to build my own solution.
 
