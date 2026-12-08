@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'analog_g1_codec.dart';
 import 'analog_g1_model.dart';
 import 'taho_parser.dart';
+import 'tachograph_country_codes.dart';
 
 class AnalogG1EditorScreen extends StatefulWidget {
   final AnalogG1Database? database;
@@ -387,13 +388,12 @@ class _AnalogG1EditorScreenState extends State<AnalogG1EditorScreen> {
         maintainState: true,
         initiallyExpanded: true,
         title: Text(_formatDate(day.date)),
-        subtitle: Text('${day.km} km · ${day.activities.length} entries'),
+        subtitle: Text('${day.activities.length} entries'),
         trailing: IconButton(
           tooltip: 'Remove activity day',
           icon: const Icon(Icons.delete_outline),
           onPressed: () => setState(() {
             _activityDays.remove(day);
-            _invalidNumericValues.remove('activity-km-${day.id}');
           }),
         ),
         childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
@@ -404,14 +404,6 @@ class _AnalogG1EditorScreenState extends State<AnalogG1EditorScreen> {
             subtitle: Text(_formatDate(day.date)),
             trailing: const Icon(Icons.calendar_month),
             onTap: () => _pickActivityDate(day),
-          ),
-          _integerField(
-            key: ValueKey('activity-km-${day.id}'),
-            label: 'Daily kilometres',
-            initialValue: day.km,
-            maxValue: 65535,
-            fieldId: 'activity-km-${day.id}',
-            onSaved: (value) => day.km = value,
           ),
           for (final entry in day.activities) _buildActivityEntry(day, entry),
           Align(
@@ -495,7 +487,7 @@ class _AnalogG1EditorScreenState extends State<AnalogG1EditorScreen> {
               dense: true,
               visualDensity: VisualDensity.compact,
               contentPadding: EdgeInsets.zero,
-              title: const Text('No card'),
+              title: const Text('Card'),
               value: entry.card == 1,
               onChanged: (value) =>
                   setState(() => entry.card = value == true ? 1 : 0),
@@ -644,22 +636,11 @@ class _AnalogG1EditorScreenState extends State<AnalogG1EditorScreen> {
               Expanded(
                 child: _integerField(
                   key: ValueKey('place-type-${place.id}'),
-                  label: 'Work-period type',
+                  label: 'Card Insertion/Withdrawal',
                   initialValue: place.entryType,
                   maxValue: 255,
                   fieldId: 'place-${place.id}-type',
                   onSaved: (value) => place.entryType = value,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _integerField(
-                  key: ValueKey('place-country-${place.id}'),
-                  label: 'Country code',
-                  initialValue: place.country,
-                  maxValue: 255,
-                  fieldId: 'place-${place.id}-country',
-                  onSaved: (value) => place.country = value,
                 ),
               ),
               const SizedBox(width: 8),
@@ -674,6 +655,30 @@ class _AnalogG1EditorScreenState extends State<AnalogG1EditorScreen> {
                 ),
               ),
             ],
+          ),
+          DropdownButtonFormField<int>(
+            key: ValueKey('place-country-${place.id}'),
+            initialValue: place.country,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Country code'),
+            items: [
+              if (!tachographCountryCodes.containsKey(place.country))
+                DropdownMenuItem(
+                  value: place.country,
+                  child: Text('Unknown (${place.country})'),
+                ),
+              for (final entry in tachographCountryCodes.entries)
+                DropdownMenuItem(
+                  value: entry.key,
+                  child: Text('${entry.value.name}, ${entry.key}'),
+                ),
+            ],
+            onChanged: (value) {
+              if (value != null) setState(() => place.country = value);
+            },
+            onSaved: (value) {
+              if (value != null) place.country = value;
+            },
           ),
           _integerField(
             key: ValueKey('place-odometer-${place.id}'),
